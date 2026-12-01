@@ -17,7 +17,7 @@ async function reviewSubmission(req,db){
  let total=0,form;const bounded=req.body?.pipeThrough(new TransformStream({transform(chunk,controller){total+=chunk.length;if(total>max)controller.error(Error('Limit'));else controller.enqueue(chunk);}}));
  try{form=await new Response(bounded,{headers:{'Content-Type':req.headers.get('Content-Type')}}).formData();}catch{reviewFail(400,'Não foi possível ler o formulário. A foto deve ter até 600 KB após otimização.');}
  if(form.get('website'))return reviewJson({ok:true,status:'pending'},201);
- const field=(name,max,required=true)=>{const value=form.get(name);if(typeof value!=='string'||(required&&!value.trim())||value.length>max)reviewFail(400,'Confira os campos da avaliação.');return value.trim();};
+ const field=(name,max,required=true)=>{const value=form.get(name);if(value===null&&!required)return '';if(typeof value!=='string'||(required&&!value.trim())||value.length>max)reviewFail(400,'Confira os campos da avaliação.');return value.trim();};
  const key=field('request_key',80);if(!/^[a-f0-9-]{36}$/i.test(key))reviewFail(400,'Recarregue o formulário e tente novamente.');
  const display=field('display_name',80,false)||'Hóspede',name=display,email='',phone='',month=field('stay_month',10,false),experience=field('experience',3000),improvement=field('improvement',3000,false);
  if(experience.length<10)reviewFail(400,'Conte sua experiência com pelo menos 10 caracteres.');
