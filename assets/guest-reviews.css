@@ -3,6 +3,6 @@
 @media(max-width:700px){.guest-experiences{padding:24px 20px 32px}.guest-experiences-heading{display:block}.guest-reviews-actions{margin-top:18px}.guest-review-card{flex-basis:245px}.guest-experiences h2{font-size:30px}.guest-review-link{margin-right:auto}.guest-review-dialog{padding:22px}}
 @media(prefers-reduced-motion:reduce){.guest-reviews-rail{scroll-behavior:auto}}
 
-.review-stars{display:inline-flex;gap:1px;font-size:18px;line-height:1.4;color:#d6d2c7}.review-stars .is-filled{color:#b58a37}
+.review-stars{display:inline-flex;gap:1px;font-size:18px;line-height:1.4;color:#d6d2c7}.review-stars .is-filled{color:#b58a37}.review-stars .is-half{color:transparent;background:linear-gradient(90deg,#b58a37 50%,#d6d2c7 50%);background-clip:text;-webkit-background-clip:text;-webkit-text-fill-color:transparent}
 
 .guest-review-card{flex:0 0 calc((100% - 16px)/2);min-width:0}.review-stars{flex-wrap:wrap}.guest-review-card h3{overflow-wrap:anywhere}@media(max-width:700px){.guest-reviews-rail{gap:12px}.guest-review-card{flex-basis:calc((100% - 12px)/2)}.guest-review-card h3{padding:10px;font-size:12px}.guest-review-card-body{padding:10px;font-size:12px}.review-stars{font-size:14px}}

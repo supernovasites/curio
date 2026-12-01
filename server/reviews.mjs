@@ -22,8 +22,8 @@ async function reviewSubmission(req,db){
  const display=field('display_name',80,false)||'Hóspede',name=display,email='',phone='',month=field('stay_month',10,false),experience=field('experience',3000),improvement=field('improvement',3000,false);
  if(experience.length<10)reviewFail(400,'Conte sua experiência com pelo menos 10 caracteres.');
  if(month){const match=month.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);if(!match)reviewFail(400,'Informe uma data válida em DD/MM/AAAA.');const [,d,m,y]=match.map(Number),date=new Date(Date.UTC(y,m-1,d));if(y<1900||date.getUTCFullYear()!==y||date.getUTCMonth()!==m-1||date.getUTCDate()!==d)reviewFail(400,'Informe uma data válida em DD/MM/AAAA.');}
- const scoreText=field('score',2),score=Number(scoreText),rating=Math.ceil(score/2);
- if(!/^([1-9]|10)$/.test(scoreText))reviewFail(400,'Selecione uma nota de 1 a 10 estrelas.');
+ const scoreText=field('score',2),score=Number(scoreText),rating=Math.max(1,Math.ceil(score/2));
+ if(!/^(0|[1-9]|10)$/.test(scoreText))reviewFail(400,'Selecione uma nota de 1 a 10 estrelas.');
  const publication=form.get('publication_consent')==='on'?1:0;
  let mime=null,payload=null,photoHash='';const files=form.getAll('photo');if(files.length>1)reviewFail(400,'Envie apenas uma foto.');const photo=files[0];
  if(photo&&typeof photo!=='string'&&photo.size){if(photo.size>600000)reviewFail(413,'A foto deve ter até 600 KB após otimização.');const bytes=new Uint8Array(await photo.arrayBuffer());mime=reviewPhotoType(bytes);if(!mime)reviewFail(400,'Use foto em JPG, PNG ou WebP.');payload=reviewBase64(bytes);photoHash=await reviewHash(bytes);}
