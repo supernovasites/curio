@@ -827,7 +827,9 @@ async function api(req, env, path) {
   if(path==='/summary' && method==='GET') {
     const summary=await db.prepare("SELECT COUNT(*) total,SUM(CASE WHEN i.sent_at IS NOT NULL THEN 1 ELSE 0 END) messaged_total,SUM(CASE WHEN COALESCE(i.status,'nao_contatado')='nao_contatado' AND c.phone<>'' AND c.active=1 AND c.opted_out=0 THEN 1 ELSE 0 END) principal,SUM(CASE WHEN i.status='aguardando' THEN 1 ELSE 0 END) pendentes,SUM(CASE WHEN i.status='interessado' THEN 1 ELSE 0 END) interessados,SUM(CASE WHEN i.status='reserva_realizada' THEN 1 ELSE 0 END) reservas,SUM(CASE WHEN i.status='sem_interesse' THEN 1 ELSE 0 END) sem_interesse,SUM(CASE WHEN i.status='sem_resposta' THEN 1 ELSE 0 END) sem_resposta,SUM(CASE WHEN c.phone='' OR c.active=0 OR c.opted_out=1 THEN 1 ELSE 0 END) indisponiveis"+latestJoin).first();
     const years=await db.prepare("SELECT DISTINCT substr(registered_at,1,4) year FROM contacts WHERE length(registered_at)>=4 AND substr(registered_at,1,4) GLOB '[0-9][0-9][0-9][0-9]' ORDER BY year DESC").all();
-    return json({...summary,registration_years:years.results.map(row=>row.year)});
+    const parts=Object.fromEntries(new Intl.DateTimeFormat('en-CA',{timeZone:'America/Fortaleza',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).filter(part=>['year','month','day'].includes(part.type)).map(part=>[part.type,part.value]));
+    const birthdays=await db.prepare("SELECT COUNT(*) total"+latestJoin+" WHERE COALESCE(i.status,'nao_contatado')='nao_contatado' AND c.phone<>'' AND c.active=1 AND c.opted_out=0 AND substr(c.birth_date,6,2)=? AND c.birth_date<=?").bind(parts.month,parts.year+'-'+parts.month+'-'+parts.day).first();
+    return json({...summary,birthday_total:Number(birthdays.total||0),registration_years:years.results.map(row=>row.year)});
   }
   if(path==='/queue' && method==='GET') {
     const url=new URL(req.url),tab=url.searchParams.get('tab')||'principal',q=clean(url.searchParams.get('q'),100),year=clean(url.searchParams.get('year'),4),requestedPage=Math.max(1,Math.min(100000,parseInt(url.searchParams.get('page'))||1));

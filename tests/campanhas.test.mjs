@@ -103,10 +103,11 @@ test('birthday tab only includes eligible Principal guests in the Fortaleza mont
   const env={DB:adapter(sqlite)},call=(path,data,cookie,form=false)=>worker.fetch(new Request('https://curio.test/api/campanhas'+path,{method:data?'POST':'GET',headers:{Origin:'https://curio.test','Content-Type':form?'application/x-www-form-urlencoded':'application/json',...(cookie?{Cookie:cookie}:{})},...(data?{body:form?new URLSearchParams(data).toString():JSON.stringify(data)}:{})}),env);
   const login=await call('/login',{username:'admin',password:'test-password'}),cookie=login.headers.get('Set-Cookie').split(';')[0];
   const birthdays=async q=>await (await call('/queue?tab=aniversariantes'+(q?'&q='+q:''),null,cookie)).json();
-  let data=await birthdays();assert.equal(data.month,'10');assert.deepEqual(data.rows.map(c=>c.id),['oct']);
+  const birthdayCount=async()=> (await (await call('/summary',null,cookie)).json()).birthday_total;
+  assert.equal(await birthdayCount(),1);let data=await birthdays();assert.equal(data.month,'10');assert.deepEqual(data.rows.map(c=>c.id),['oct']);
   t.mock.timers.setTime(Date.UTC(2026,10,1,4));data=await birthdays();assert.equal(data.month,'11');assert.deepEqual(data.rows.map(c=>c.id),['nov']);assert.equal((await birthdays('oct')).total,0);
-  assert.equal((await call('/dispatch',{contact_id:'nov',message_id:'m'},cookie,true)).status,303);assert.equal((await birthdays()).total,0);
-  await call('/return',{id:'nov'},cookie);assert.equal((await birthdays()).total,1);sqlite.close();
+  assert.equal((await call('/dispatch',{contact_id:'nov',message_id:'m'},cookie,true)).status,303);assert.equal((await birthdays()).total,0);assert.equal(await birthdayCount(),0);
+  await call('/return',{id:'nov'},cookie);assert.equal((await birthdays()).total,1);assert.equal(await birthdayCount(),1);sqlite.close();
 });
 test('Principal and birthdays paginate ten clients with accurate visible ranges',async t=>{
   t.mock.timers.enable({apis:['Date'],now:Date.UTC(2026,10,18,12)});
