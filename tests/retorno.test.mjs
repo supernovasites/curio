@@ -78,3 +78,29 @@ test('availability rate limit and return pagination',async t=>{
  const list=await (await request('/return-leads?status=todos&page=2',{headers:{Cookie:cookie}})).json();assert.equal(list.rows.length,10);assert.equal(list.total,25);assert.equal(list.page,2);assert.equal(list.pages,3);
  const search=await (await request('/return-leads?q=Manaus',{headers:{Cookie:cookie}})).json();assert.equal(search.total,20);
 });
+
+test('return history initializes safely when its migration has not run',async t=>{
+ const sqlite=new DatabaseSync(':memory:');t.after(()=>sqlite.close());
+ for(const file of ['0001_campanhas','0002_homepage_metrics','0011_availability_leads','0013_return_lead_stages'])sqlite.exec(await readFile('migrations/'+file+'.sql','utf8'));
+ sqlite.prepare('INSERT INTO users(id,username,name,password_hash,role) VALUES(?,?,?,?,?)').run('staff','staff','Equipe',await hashPassword('test-password'),'operador');
+ sqlite.prepare("INSERT INTO availability_leads(id,request_key,name,phone,city,stay_date,stage,status,contacted_by,contacted_at,notes) VALUES('old','old-key','Cliente','5591999991234','Belém','','interessados','contatado','staff','2026-11-28 12:00:00','Solicitou datas')").run();
+ sqlite.prepare("INSERT INTO audit(user_id,action,entity_id,created_at) VALUES('staff','classificou_retorno','old','2026-11-28 13:00:00')").run();
+ const env={DB:adapter(sqlite)};
+ const call=(path,method='GET',data,cookie)=>worker.fetch(new Request('https://curio.test/api/campanhas'+path,{method,headers:{Origin:'https://curio.test','Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},...(data?{body:JSON.stringify(data)}:{})}),env);
+ assert.equal((await call('/return-leads')).status,401);
+ assert.equal(sqlite.prepare("SELECT name FROM sqlite_master WHERE name='return_lead_history'").get(),undefined);
+ const login=await call('/login','POST',{username:'staff',password:'test-password'}),cookie=login.headers.get('Set-Cookie').split(';')[0];
+ const response=await call('/return-leads?status=interessados','GET',null,cookie);
+ assert.equal(response.status,200);
+ const list=await response.json();assert.equal(list.total,1);
+ assert.deepEqual(list.rows[0].history.map(h=>h.stage),['principal','pendentes','interessados']);
+ assert.equal(list.rows[0].history[2].notes,'Solicitou datas');assert.equal(list.rows[0].history[2].user_name,'Equipe');
+ await call('/return-leads?status=interessados','GET',null,cookie);
+ assert.equal(sqlite.prepare('SELECT COUNT(*) total FROM return_lead_history').get().total,3);
+ const reserved=await call('/return-outcome','POST',{id:'old',stage:'reservas',notes:'Confirmada'},cookie);assert.equal(reserved.status,200);
+ assert.equal(sqlite.prepare('SELECT stage FROM return_lead_history ORDER BY id DESC LIMIT 1').get().stage,'reservas');
+ sqlite.prepare("INSERT INTO availability_leads(id,request_key,name,phone,city,stay_date) VALUES('new','new-key','Novo','5591999991234','Belém','')").run();
+ assert.equal(sqlite.prepare("SELECT stage FROM return_lead_history WHERE lead_id='new'").get().stage,'principal');
+ const dispatched=await worker.fetch(new Request('https://curio.test/api/campanhas/return-dispatch',{method:'POST',headers:{Origin:'https://curio.test','Content-Type':'application/x-www-form-urlencoded',Cookie:cookie},body:new URLSearchParams({id:'new',message:'Olá'})}),env);
+ assert.equal(dispatched.status,303);assert.equal(sqlite.prepare("SELECT COUNT(*) total FROM return_lead_history WHERE lead_id='new'").get().total,2);
+});

@@ -20,7 +20,7 @@ No fim de `/retorno/`, a seção recolhível Criar e editar mensagens prontas pe
 
 Antes de publicar, aplique **somente a nova migração** `migrations/0011_availability_leads.sql` no D1 existente. Ela cria a tabela de pedidos e seu índice sem modificar reservas ou contatos. Execute `node scripts/build.mjs` para incluir a página e os recursos públicos no pacote. Verificação do fluxo: `node --test tests/retorno.test.mjs`.
 
-Para publicar o histórico de classificação em `/retorno/`, aplique `migrations/0014_return_lead_history.sql` no D1 depois das migrações anteriores e antes de publicar o código. A migração cria o histórico, registra os cadastros já existentes e prepara o registro automático dos novos.
+O histórico de classificação em `/retorno/` usa a migração aditiva `migrations/0014_return_lead_history.sql`. Se ela ainda não tiver sido aplicada, a primeira consulta autenticada de retorno prepara a tabela, o índice e o registro automático dos novos cadastros, recuperando os eventos disponíveis nos pedidos e na auditoria. A preparação é idempotente e não altera os contatos ou suas classificações. As migrações anteriores continuam obrigatórias.
 
 Homepage existente e plataforma autenticada em `/campanhas`, executadas em Cloudflare Pages com D1. Build: `node scripts/build.mjs`; diretório publicado: `dist`. Node 22 ou superior. Sem dependências de produção.
 
