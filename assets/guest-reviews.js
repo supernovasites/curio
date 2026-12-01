@@ -1,0 +1,15 @@
+import {petalRating} from './review-petals.js';
+const root=document.getElementById('guest-experiences');
+if(root){
+ const rail=root.querySelector('.guest-reviews-rail'),empty=root.querySelector('.guest-reviews-empty'),summary=root.querySelector('[data-review-summary]'),dialog=root.querySelector('dialog');
+ const make=(tag,className,text)=>{const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=text;return node;};
+ let opener;
+ const show=review=>{opener=document.activeElement;const content=dialog.querySelector('[data-review-detail]');content.replaceChildren();content.append(make('h3','',review.display_name),petalRating(review.rating),make('p','',review.experience));if(review.has_photo){const photo=make('img','guest-review-photo');photo.src='/api/avaliacoes/'+review.id+'/foto';photo.alt='Foto compartilhada por '+review.display_name;content.append(photo);}dialog.showModal();};
+ dialog.querySelector('button').addEventListener('click',()=>dialog.close());dialog.addEventListener('close',()=>opener?.focus());dialog.addEventListener('click',event=>{if(event.target===dialog){const rect=dialog.getBoundingClientRect();if(event.clientX<rect.left||event.clientX>rect.right||event.clientY<rect.top||event.clientY>rect.bottom)dialog.close();}});
+ const arrows=[...root.querySelectorAll('[data-review-step]')],update=()=>arrows.forEach(button=>button.disabled=Number(button.dataset.reviewStep)<0?rail.scrollLeft<=2:rail.scrollLeft+rail.clientWidth>=rail.scrollWidth-2);
+ arrows.forEach(button=>button.addEventListener('click',()=>rail.scrollBy({left:Number(button.dataset.reviewStep)*Math.max(rail.clientWidth*.7,250),behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})));rail.addEventListener('scroll',update,{passive:true});new ResizeObserver(update).observe(rail);
+ fetch('/api/avaliacoes',{cache:'no-store'}).then(async response=>{if(!response.ok)throw Error();return response.json();}).then(data=>{
+  rail.replaceChildren();if(!data.rows.length){update();return;}empty.hidden=true;summary.textContent=data.total+' '+(data.total===1?'experiência compartilhada':'experiências compartilhadas')+' · '+new Intl.NumberFormat('pt-BR',{maximumFractionDigits:1}).format(data.average)+' de 5 pétalas';
+  for(const review of data.rows){const card=make('article','guest-review-card');card.append(make('h3','',review.display_name));if(review.has_photo){const photo=make('img','guest-review-photo');photo.src='/api/avaliacoes/'+review.id+'/foto';photo.alt='Foto da experiência de '+review.display_name;photo.loading='lazy';card.append(photo);}const body=make('div','guest-review-card-body');body.append(petalRating(review.rating),make('p','',review.experience.length>150?review.experience.slice(0,147)+'…':review.experience));const button=make('button','guest-review-read','Ler experiência completa');button.type='button';button.addEventListener('click',()=>show(review));body.append(button);card.append(body);rail.append(card);}update();
+ }).catch(()=>{empty.textContent='As experiências estão temporariamente indisponíveis. Você pode compartilhar a sua avaliação.';update();});
+}

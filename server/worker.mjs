@@ -1,3 +1,4 @@
+import {reviewRoutes} from './reviews.mjs';
 import {validCpf} from '../reserva/identity.js';
 import {normalizePhone} from '../campanhas/csv.js';
 import {ageOnDate} from '../campanhas/age.js';
@@ -775,12 +776,14 @@ async function api(req, env, path) {
     const age=Math.ceil((expires_at-now)/1000),headers=new Headers();
     if(user.role==='admin'){
       headers.append('Set-Cookie',reservationsCookie(token,age));
+      headers.append('Set-Cookie','curio_reviews='+token+'; Path=/avaliacoes; HttpOnly; Secure; SameSite=Strict; Max-Age='+age);
       headers.append('Set-Cookie','curio_client_admin='+token+'; Path=/clientes; HttpOnly; Secure; SameSite=Strict; Max-Age='+age);
     }
     headers.append('Set-Cookie',returnCookie(token,age));
     const response=json(profile);for(const cookie of headers.getSetCookie())response.headers.append('Set-Cookie',cookie);return response;
   }
   if((path==='/queue'&&method==='GET')||(['/dispatch','/outcome','/return','/import'].includes(path)&&method==='POST')||(/^\/contacts\/[\w-]+$/.test(path)&&method==='PATCH'))await ensureCampaignHistory(db);
+  if(path==='/reviews'||path.startsWith('/reviews/'))return reviewRoutes(req,env,user);
   if(path==='/return-count'||path==='/return-leads'||path==='/return-open'||path==='/return-dispatch'||path==='/return-outcome')return manageReturn(req,db,path,user,audit);
   if(path==='/guest-registrations'||path.startsWith('/guest-registrations/')||path.startsWith('/guest-profiles/'))return manageGuests(req,db,path,user,audit);
   if(path==='/rooms' || path.startsWith('/rooms/') || path==='/customers' || path.startsWith('/customers/') || path==='/reservations' || path.startsWith('/reservations/'))
@@ -970,6 +973,13 @@ export default {
         response = Response.redirect(new URL(legacyPage+url.search,url),308);
       else if ((path==='/reservas' || path==='/reservas/') && ['GET','HEAD'].includes(req.method))
         response = await env.ASSETS.fetch(new Request(new URL('/reservar/'+url.search,url),req));
+      else if(path==='/avaliacoes'||path.startsWith('/avaliacoes/')){
+        const token=sessionToken(req,'curio_reviews');
+        const staff=env.DB&&token?await staffForToken(env.DB,await sha(token),Date.now()):null;
+        if(!staff)response=Response.redirect(new URL('/campanhas/?continuar=avaliacoes',url),303);
+        else if(staff.role!=='admin')fail(403,'Somente administradores podem acessar as avaliações.');
+        else response=await env.ASSETS.fetch(req);
+      }
       else if (path==='/clientes' || path.startsWith('/clientes/')) {
         const token=sessionToken(req,'curio_client_admin');
         const user=env.DB&&token?await staffForToken(env.DB,await sha(token),Date.now()):null;
@@ -1011,6 +1021,7 @@ export default {
       }
       else if (/^\/api\/room-photos\/[a-f0-9-]{36}$/.test(path) && ['GET','HEAD'].includes(req.method))
         response=await roomPhoto(req,env,path.split('/').at(-1));
+      else if(path==='/api/avaliacoes'||path.startsWith('/api/avaliacoes/'))response=await reviewRoutes(req,env);
       else if(path==='/api/cadastro')response=await publicGuestRegistration(req,env);
       else if(path==='/api/disponibilidade')response=await availabilityRequest(req,env);
       else if(path.startsWith('/api/reserva/')) response=await publicReservations(req,env,path.slice('/api/reserva'.length));
@@ -1021,11 +1032,11 @@ export default {
     } catch(e) { response=json({error:e.status ? e.message : 'Não foi possível concluir. Tente novamente.'},e.status || 500); }
     const headers=new Headers(response.headers);
     headers.set('X-Content-Type-Options','nosniff');headers.set('Referrer-Policy','same-origin');headers.set('X-Frame-Options','DENY');
-    if(['/retorno','/campanhas','/painel','/usuarios','/mensagens','/clientes','/reservas','/reserva','/reservar','/gestaodereservaaa','/reservarquarto','/api/'].some(p=>path.startsWith(p))) {
+    if(['/avaliacoes','/retorno','/campanhas','/painel','/usuarios','/mensagens','/clientes','/reservas','/reserva','/reservar','/gestaodereservaaa','/reservarquarto','/api/'].some(p=>path.startsWith(p))) {
       headers.set('Cache-Control','no-store');
       headers.set('Referrer-Policy','no-referrer');
       headers.set('X-Robots-Tag','noindex');
-      headers.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://wa.me https://*.whatsapp.com");
+      headers.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https://wa.me https://*.whatsapp.com");
     }
     return new Response(response.body,{status:response.status,headers});
   }
