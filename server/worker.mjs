@@ -697,6 +697,50 @@ async function manageReturn(req,db,path,user,audit){
   fail(404,'Recurso não encontrado.');
 }
 
+async function ensureCampaignHistory(db){
+  const schema=await db.prepare("SELECT COUNT(*) total FROM sqlite_master WHERE name IN ('campaign_contact_history','campaign_contact_history_contact','campaign_history_contact_insert','campaign_history_interaction_insert','campaign_history_interaction_update')").first();
+  if(Number(schema.total)===5)return;
+  await db.prepare(`CREATE TABLE IF NOT EXISTS campaign_contact_history (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ contact_id TEXT NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+ status TEXT NOT NULL CHECK(status IN ('nao_contatado','aguardando','interessado','sem_interesse','sem_resposta','reserva_realizada')),
+ campaign_id TEXT REFERENCES campaigns(id),
+ user_id TEXT REFERENCES users(id),
+ notes TEXT NOT NULL DEFAULT '',
+ changed_at TEXT DEFAULT CURRENT_TIMESTAMP,
+ source_key TEXT UNIQUE
+);`).run();
+  await db.batch([db.prepare(`CREATE INDEX IF NOT EXISTS campaign_contact_history_contact ON campaign_contact_history(contact_id,id);`),
+db.prepare(`INSERT OR IGNORE INTO campaign_contact_history(contact_id,status,notes,changed_at,source_key)
+ SELECT id,'nao_contatado','Cadastro inicial na base',NULLIF(registered_at,''),'initial:'||id FROM contacts;`),
+db.prepare(`INSERT OR IGNORE INTO campaign_contact_history(contact_id,status,campaign_id,user_id,notes,changed_at,source_key)
+ SELECT contact_id,'aguardando',campaign_id,CASE WHEN status='aguardando' THEN updated_by ELSE NULL END,'Mensagem aberta no WhatsApp',sent_at,'legacy-send:'||campaign_id||':'||contact_id
+ FROM interactions i WHERE sent_at IS NOT NULL AND NOT EXISTS(SELECT 1 FROM campaign_contact_history h WHERE h.contact_id=i.contact_id AND h.campaign_id=i.campaign_id AND h.source_key IS NULL);`),
+db.prepare(`INSERT OR IGNORE INTO campaign_contact_history(contact_id,status,campaign_id,user_id,notes,changed_at,source_key)
+ SELECT contact_id,status,campaign_id,updated_by,notes,updated_at,'legacy-state:'||campaign_id||':'||contact_id
+ FROM interactions i WHERE status NOT IN ('nao_contatado','aguardando') AND NOT EXISTS(SELECT 1 FROM campaign_contact_history h WHERE h.contact_id=i.contact_id AND h.campaign_id=i.campaign_id AND h.source_key IS NULL);`),
+db.prepare(`CREATE TRIGGER IF NOT EXISTS campaign_history_contact_insert AFTER INSERT ON contacts BEGIN
+ INSERT OR IGNORE INTO campaign_contact_history(contact_id,status,notes,changed_at,source_key) VALUES(NEW.id,'nao_contatado','Cadastro inicial na base',COALESCE(NULLIF(NEW.registered_at,''),CURRENT_TIMESTAMP),'initial:'||NEW.id);
+END;`),
+db.prepare(`CREATE TRIGGER IF NOT EXISTS campaign_history_interaction_insert AFTER INSERT ON interactions WHEN NEW.status<>'nao_contatado' BEGIN
+ INSERT INTO campaign_contact_history(contact_id,status,campaign_id,user_id,notes,changed_at) VALUES(NEW.contact_id,NEW.status,NEW.campaign_id,NEW.updated_by,CASE WHEN NEW.status='aguardando' THEN 'Mensagem aberta no WhatsApp' ELSE NEW.notes END,NEW.updated_at);
+END;`),
+db.prepare(`CREATE TRIGGER IF NOT EXISTS campaign_history_interaction_update AFTER UPDATE OF status ON interactions WHEN OLD.status<>NEW.status BEGIN
+ INSERT INTO campaign_contact_history(contact_id,status,campaign_id,user_id,notes,changed_at) VALUES(NEW.contact_id,NEW.status,NEW.campaign_id,NEW.updated_by,CASE WHEN NEW.status='aguardando' THEN 'Mensagem aberta no WhatsApp' WHEN NEW.status='nao_contatado' THEN 'Devolvido à principal' ELSE NEW.notes END,NEW.updated_at);
+END;`)]);
+}
+
+async function campaignHistoryFor(db,rows){
+  const byContact=new Map();
+  if(!rows.length)return byContact;
+  const history=await db.prepare("SELECT h.contact_id,h.status,h.notes,h.changed_at,h.source_key,u.name user_name,c.name campaign_name FROM campaign_contact_history h LEFT JOIN users u ON u.id=h.user_id LEFT JOIN campaigns c ON c.id=h.campaign_id WHERE h.contact_id IN ("+rows.map(()=>'?').join(',')+") ORDER BY (h.source_key LIKE 'initial:%') DESC,h.changed_at,h.id").bind(...rows.map(row=>row.id)).all();
+  for(const {contact_id,source_key,...item} of history.results){
+    if(!byContact.has(contact_id))byContact.set(contact_id,[]);
+    byContact.get(contact_id).push({...item,initial:source_key?.startsWith('initial:')||false});
+  }
+  return byContact;
+}
+
 async function api(req, env, path) {
   if(!env.DB) fail(503,'Banco ainda não configurado. Vincule o banco D1 à variável DB no Cloudflare.');
   const db=env.DB, now=Date.now(), method=req.method;
@@ -736,6 +780,7 @@ async function api(req, env, path) {
     headers.append('Set-Cookie',returnCookie(token,age));
     const response=json(profile);for(const cookie of headers.getSetCookie())response.headers.append('Set-Cookie',cookie);return response;
   }
+  if((path==='/queue'&&method==='GET')||(['/dispatch','/outcome','/return','/import'].includes(path)&&method==='POST')||(/^\/contacts\/[\w-]+$/.test(path)&&method==='PATCH'))await ensureCampaignHistory(db);
   if(path==='/return-count'||path==='/return-leads'||path==='/return-open'||path==='/return-dispatch'||path==='/return-outcome')return manageReturn(req,db,path,user,audit);
   if(path==='/guest-registrations'||path.startsWith('/guest-registrations/')||path.startsWith('/guest-profiles/'))return manageGuests(req,db,path,user,audit);
   if(path==='/rooms' || path.startsWith('/rooms/') || path==='/customers' || path.startsWith('/customers/') || path==='/reservations' || path.startsWith('/reservations/'))
@@ -780,7 +825,7 @@ async function api(req, env, path) {
   // Queue membership is global: choosing another saved message never resets a guest.
   const latestJoin=" FROM contacts c LEFT JOIN interactions i ON i.rowid=(SELECT x.rowid FROM interactions x WHERE x.contact_id=c.id ORDER BY (x.status<>'nao_contatado') DESC,x.updated_at DESC,x.rowid DESC LIMIT 1) ";
   if(path==='/summary' && method==='GET') {
-    const summary=await db.prepare("SELECT COUNT(*) total,SUM(CASE WHEN COALESCE(i.status,'nao_contatado')='nao_contatado' AND c.phone<>'' AND c.active=1 AND c.opted_out=0 THEN 1 ELSE 0 END) principal,SUM(CASE WHEN i.status='aguardando' THEN 1 ELSE 0 END) pendentes,SUM(CASE WHEN i.status='interessado' THEN 1 ELSE 0 END) interessados,SUM(CASE WHEN i.status='reserva_realizada' THEN 1 ELSE 0 END) reservas,SUM(CASE WHEN i.status='sem_interesse' THEN 1 ELSE 0 END) sem_interesse,SUM(CASE WHEN i.status='sem_resposta' THEN 1 ELSE 0 END) sem_resposta,SUM(CASE WHEN c.phone='' OR c.active=0 OR c.opted_out=1 THEN 1 ELSE 0 END) indisponiveis"+latestJoin).first();
+    const summary=await db.prepare("SELECT COUNT(*) total,SUM(CASE WHEN i.sent_at IS NOT NULL THEN 1 ELSE 0 END) messaged_total,SUM(CASE WHEN COALESCE(i.status,'nao_contatado')='nao_contatado' AND c.phone<>'' AND c.active=1 AND c.opted_out=0 THEN 1 ELSE 0 END) principal,SUM(CASE WHEN i.status='aguardando' THEN 1 ELSE 0 END) pendentes,SUM(CASE WHEN i.status='interessado' THEN 1 ELSE 0 END) interessados,SUM(CASE WHEN i.status='reserva_realizada' THEN 1 ELSE 0 END) reservas,SUM(CASE WHEN i.status='sem_interesse' THEN 1 ELSE 0 END) sem_interesse,SUM(CASE WHEN i.status='sem_resposta' THEN 1 ELSE 0 END) sem_resposta,SUM(CASE WHEN c.phone='' OR c.active=0 OR c.opted_out=1 THEN 1 ELSE 0 END) indisponiveis"+latestJoin).first();
     const years=await db.prepare("SELECT DISTINCT substr(registered_at,1,4) year FROM contacts WHERE length(registered_at)>=4 AND substr(registered_at,1,4) GLOB '[0-9][0-9][0-9][0-9]' ORDER BY year DESC").all();
     return json({...summary,registration_years:years.results.map(row=>row.year)});
   }
@@ -797,8 +842,9 @@ async function api(req, env, path) {
     const total=await db.prepare('SELECT COUNT(*) total'+from).bind(...args).first();
     const pageSize=10,pages=Math.ceil(total.total/pageSize),page=Math.min(requestedPage,Math.max(1,pages));
     const rows=await db.prepare("SELECT c.id,c.name,c.city,c.state,c.registered_at,c.occupation,c.birth_date,c.opted_out,COALESCE(i.status,'nao_contatado') status,i.campaign_id,i.sent_at,COALESCE(i.notes,'') notes"+from+' ORDER BY c.registered_at ASC,c.name COLLATE NOCASE,c.id LIMIT ? OFFSET ?').bind(...args,pageSize,(page-1)*pageSize).all();
+    const historyByContact=await campaignHistoryFor(db,rows.results);
     const first=rows.results.length?(page-1)*pageSize+1:0,last=first?first+rows.results.length-1:0;
-    return json({rows:rows.results.map(({birth_date,...row})=>({...row,age:ageOnDate(birth_date)})),total:total.total,page,pages,page_size:pageSize,from:first,to:last,month:calendarParts.month});
+    return json({rows:rows.results.map(({birth_date,...row})=>({...row,age:ageOnDate(birth_date),history:historyByContact.get(row.id)||[]})),total:total.total,page,pages,page_size:pageSize,from:first,to:last,month:calendarParts.month});
   }
   if(path==='/contact' && method==='GET') {
     const id=clean(new URL(req.url).searchParams.get('id'),80);

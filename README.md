@@ -109,3 +109,9 @@ O painel administrativo apresenta a quantidade e o percentual por cidade/UF de t
 - O orçamento usa as diárias por pessoa de duas noites e guarda nome do quarto, ocupação e preços no momento da intenção. Alterações futuras nas tarifas se aplicam aos novos pedidos. A disponibilidade é gerida nesta plataforma e requer conferência com reservas recebidas no Hospedin.
 - Ao aprovar a intenção, a equipe registra os dados de pagamento e abre a mensagem preenchida no WhatsApp. O envio e a verificação do comprovante são manuais. Depois de confirmar o pagamento na plataforma, a equipe pode enviar a confirmação pelo WhatsApp.
 - Aplique as migrações de reservas ao D1 em ordem, incluindo `0008_rooms.sql` antes de publicar o catálogo de quartos.
+
+## Histórico de estágios em Campanhas
+
+A expansão de cada cliente em `/campanhas/` exibe o histórico global de estágios, com data no fuso de Fortaleza, responsável, mensagem e observações. A migração aditiva `0015_campaign_contact_history.sql` também é preparada automaticamente antes das consultas e mudanças de estágio. Gatilhos registram mudanças junto com a operação original; trocar a mensagem selecionada não reinicia o histórico. Para registros anteriores, são recuperados o cadastro, aberturas e classificações disponíveis nas interações; datas desconhecidas não são inventadas.
+
+Os indicadores de Campanhas exibem a razão de cada estágio pelo total de clientes com `sent_at` registrado no acompanhamento atual; Na principal pode superar 100% por representar clientes ainda sem envio. Em Retorno, o denominador é a soma dos seis estágios da busca atual. Sem denominador, os indicadores exibem 0%.
