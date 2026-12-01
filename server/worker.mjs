@@ -601,10 +601,16 @@ async function manageReturn(req,db,path,user,audit){
     const total=(await db.prepare('SELECT COUNT(*) total'+from).bind(...args).first()).total;
     const pages=Math.max(1,Math.ceil(total/10)),page=Math.min(pages,Math.max(1,parseInt(url.searchParams.get('page'))||1));
     const rows=await db.prepare("SELECT id,name,phone,city,status,stage,notes,created_at,contacted_at,(SELECT MAX(a.created_at) FROM audit a WHERE a.entity_id=availability_leads.id AND a.action IN ('abriu_whatsapp_retorno','consultou_whatsapp_retorno')) AS last_message_at,(SELECT substr(a.action,length('mensagem_retorno:')+1) FROM audit a WHERE a.entity_id=availability_leads.id AND a.action LIKE 'mensagem_retorno:%' ORDER BY a.id DESC LIMIT 1) AS message_template"+from+' ORDER BY created_at DESC,id LIMIT 10 OFFSET ?').bind(...args,(page-1)*10).all();
+    const historyByLead=new Map();
+    if(rows.results.length){
+      const ids=rows.results.map(row=>row.id),placeholders=ids.map(()=>'?').join(',');
+      const history=await db.prepare('SELECT h.lead_id,h.stage,h.notes,h.changed_at,u.name AS user_name FROM return_lead_history h LEFT JOIN users u ON u.id=h.user_id WHERE h.lead_id IN ('+placeholders+') ORDER BY h.id').bind(...ids).all();
+      for(const item of history.results){if(!historyByLead.has(item.lead_id))historyByLead.set(item.lead_id,[]);historyByLead.get(item.lead_id).push({stage:item.stage,notes:item.notes,changed_at:item.changed_at,user_name:item.user_name});}
+    }
     const summaryRows=await db.prepare('SELECT stage,COUNT(*) total FROM availability_leads'+(q?' WHERE (name LIKE ? OR city LIKE ?)':'')+' GROUP BY stage').bind(...(q?['%'+q+'%','%'+q+'%']:[])).all();
     const summary={principal:0,pendentes:0,interessados:0,sem_interesse:0,sem_resposta:0,reservas:0};
     for(const row of summaryRows.results)summary[row.stage]=Number(row.total||0);
-    return json({rows:rows.results,total,page,pages,summary});
+    return json({rows:rows.results.map(row=>({...row,history:historyByLead.get(row.id)||[]})),total,page,pages,summary});
   }
   if(path==='/return-open'&&req.method==='POST'){
     const form=new URLSearchParams(await req.text()),id=clean(form.get('id'),80);
@@ -621,7 +627,10 @@ async function manageReturn(req,db,path,user,audit){
     const lead=await db.prepare('SELECT id,name,phone,stage FROM availability_leads WHERE id=?').bind(id).first();
     if(!lead)fail(404,'Pedido não encontrado.');
     if(lead.stage!=='principal'&&lead.stage!=='pendentes')fail(409,'Este contato já foi classificado.');
-    await db.prepare("UPDATE availability_leads SET status='contatado',stage='pendentes',contacted_at=CURRENT_TIMESTAMP,contacted_by=? WHERE id=?").bind(user.id,id).run();
+    await db.batch([
+      db.prepare("UPDATE availability_leads SET status='contatado',stage='pendentes',contacted_at=CURRENT_TIMESTAMP,contacted_by=? WHERE id=?").bind(user.id,id),
+      db.prepare("INSERT INTO return_lead_history(lead_id,stage,user_id,notes) SELECT l.id,'pendentes',?,'Mensagem enviada pelo WhatsApp' FROM availability_leads l WHERE l.id=? AND l.stage='pendentes' AND COALESCE((SELECT h.stage FROM return_lead_history h WHERE h.lead_id=l.id ORDER BY h.id DESC LIMIT 1),'')<>'pendentes'").bind(user.id,id)
+    ]);
     const campaignId=clean(f.get('campaign_id'),80);
     const campaign=campaignId?await db.prepare('SELECT name FROM campaigns WHERE id=?').bind(campaignId).first():null;
     await audit(user.id,'mensagem_retorno:'+(campaign?.name||'Mensagem de disponibilidade padrão'),id);
@@ -634,8 +643,12 @@ async function manageReturn(req,db,path,user,audit){
     const lead=await db.prepare('SELECT id,stage FROM availability_leads WHERE id=?').bind(id).first();
     if(!lead)fail(404,'Contato não encontrado.');
     if(lead.stage!=='pendentes'&&!(b.stage==='reservas'&&lead.stage==='interessados'))fail(409,'Este contato não está na etapa correta para essa classificação.');
-    const result=await db.prepare('UPDATE availability_leads SET stage=?,notes=? WHERE id=? AND stage=?').bind(b.stage,clean(b.notes,2000),id,lead.stage).run();
-    if(Number(result.meta?.changes??result.changes)!==1)fail(409,'A classificação foi atualizada por outra pessoa.');
+    const note=clean(b.notes,2000);
+    const result=await db.batch([
+      db.prepare('UPDATE availability_leads SET stage=?,notes=? WHERE id=? AND stage=?').bind(b.stage,note,id,lead.stage),
+      db.prepare("INSERT INTO return_lead_history(lead_id,stage,user_id,notes) SELECT l.id,?,?,? FROM availability_leads l WHERE l.id=? AND l.stage=? AND COALESCE((SELECT h.stage FROM return_lead_history h WHERE h.lead_id=l.id ORDER BY h.id DESC LIMIT 1),'')<>?").bind(b.stage,user.id,note,id,b.stage,b.stage)
+    ]);
+    if(Number(result[0]?.meta?.changes??result[0]?.changes)!==1)fail(409,'A classificação foi atualizada por outra pessoa.');
     await audit(user.id,b.stage==='reservas'?'marcou_reserva_retorno':'classificou_retorno',id);
     return json({ok:true});
   }
