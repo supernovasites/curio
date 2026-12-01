@@ -6,7 +6,7 @@ const reviewSchema=[
 'CREATE INDEX IF NOT EXISTS guest_reviews_status ON guest_reviews(status,created_at DESC)',
 'CREATE TABLE IF NOT EXISTS guest_review_limits (key TEXT PRIMARY KEY,attempts INTEGER NOT NULL,expires_at INTEGER NOT NULL)'];
 async function ensureReviewSchema(db){const row=await db.prepare("SELECT COUNT(*) total FROM sqlite_master WHERE name IN ('guest_reviews','guest_reviews_status','guest_review_limits')").first();if(Number(row.total)===3)return;await db.prepare(reviewSchema[0]).run();await db.batch(reviewSchema.slice(1).map(sql=>db.prepare(sql)));}
-const reviewPublicFields='id,display_name,rating,experience,stay_month,created_at,(photo_payload IS NOT NULL) has_photo';
+const reviewPublicFields='id,display_name,rating,score,experience,stay_month,created_at,(photo_payload IS NOT NULL) has_photo';
 const reviewVisible="status='published' AND publication_consent=1";
 function reviewPhotoType(bytes){const ascii=(start,n)=>String.fromCharCode(...bytes.subarray(start,start+n));if(bytes.length<12)return '';if(bytes[0]===255&&bytes[1]===216&&bytes[2]===255)return 'image/jpeg';if(bytes[0]===137&&ascii(1,7)==='PNG\r\n\x1a\n')return 'image/png';if(ascii(0,4)==='RIFF'&&ascii(8,4)==='WEBP')return 'image/webp';return '';}
 function reviewBase64(bytes){let value='';for(let i=0;i<bytes.length;i+=32768)value+=String.fromCharCode(...bytes.subarray(i,i+32768));return btoa(value);}
@@ -19,12 +19,11 @@ async function reviewSubmission(req,db){
  if(form.get('website'))return reviewJson({ok:true,status:'pending'},201);
  const field=(name,max,required=true)=>{const value=form.get(name);if(typeof value!=='string'||(required&&!value.trim())||value.length>max)reviewFail(400,'Confira os campos da avaliação.');return value.trim();};
  const key=field('request_key',80);if(!/^[a-f0-9-]{36}$/i.test(key))reviewFail(400,'Recarregue o formulário e tente novamente.');
- const name=field('name',120),display=field('display_name',80,false)||name.split(/\s+/)[0],email=field('email',254).toLowerCase(),phone=field('phone',30).replace(/\D/g,''),month=field('stay_month',7,false),experience=field('experience',3000),improvement=field('improvement',3000,false);
- if(name.length<2||experience.length<10||!/^\S+@\S+\.\S+$/.test(email)||phone.length<10||phone.length>15)reviewFail(400,'Informe nome, e-mail, telefone e uma experiência com pelo menos 10 caracteres.');
- if(month&&!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))reviewFail(400,'Informe um mês válido.');
- const ratingText=field('rating',1),scoreText=field('score',2),rating=Number(ratingText),score=Number(scoreText);
- if(!/^[1-5]$/.test(ratingText)||!/^([0-9]|10)$/.test(scoreText))reviewFail(400,'Selecione a quantidade de pétalas e a nota de recomendação.');
- if(form.get('consent')!=='on')reviewFail(400,'Autorize o registro da sua avaliação.');
+ const display=field('display_name',80,false)||'Hóspede',name=display,email='',phone='',month=field('stay_month',10,false),experience=field('experience',3000),improvement=field('improvement',3000,false);
+ if(experience.length<10)reviewFail(400,'Conte sua experiência com pelo menos 10 caracteres.');
+ if(month){const match=month.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);if(!match)reviewFail(400,'Informe uma data válida em DD/MM/AAAA.');const [,d,m,y]=match.map(Number),date=new Date(Date.UTC(y,m-1,d));if(y<1900||date.getUTCFullYear()!==y||date.getUTCMonth()!==m-1||date.getUTCDate()!==d)reviewFail(400,'Informe uma data válida em DD/MM/AAAA.');}
+ const scoreText=field('score',2),score=Number(scoreText),rating=Math.ceil(score/2);
+ if(!/^([1-9]|10)$/.test(scoreText))reviewFail(400,'Selecione uma nota de 1 a 10 estrelas.');
  const publication=form.get('publication_consent')==='on'?1:0;
  let mime=null,payload=null,photoHash='';const files=form.getAll('photo');if(files.length>1)reviewFail(400,'Envie apenas uma foto.');const photo=files[0];
  if(photo&&typeof photo!=='string'&&photo.size){if(photo.size>600000)reviewFail(413,'A foto deve ter até 600 KB após otimização.');const bytes=new Uint8Array(await photo.arrayBuffer());mime=reviewPhotoType(bytes);if(!mime)reviewFail(400,'Use foto em JPG, PNG ou WebP.');payload=reviewBase64(bytes);photoHash=await reviewHash(bytes);}
@@ -48,7 +47,7 @@ export async function reviewRoutes(req,env,user=null){
  if(!admin){
  if(path==='/api/avaliacoes'&&req.method==='POST')return reviewSubmission(req,db);
  if(req.method!=='GET')reviewFail(405,'Método não permitido.');
- if(path==='/api/avaliacoes'){const [rows,summary]=await Promise.all([db.prepare('SELECT '+reviewPublicFields+' FROM guest_reviews WHERE '+reviewVisible+' ORDER BY published_at DESC,id LIMIT 24').all(),db.prepare('SELECT COUNT(*) total,AVG(rating) average FROM guest_reviews WHERE '+reviewVisible).first()]);return reviewJson({rows:rows.results,total:summary.total,average:summary.average});}
+ if(path==='/api/avaliacoes'){const [rows,summary]=await Promise.all([db.prepare('SELECT '+reviewPublicFields+' FROM guest_reviews WHERE '+reviewVisible+' ORDER BY published_at DESC,id LIMIT 24').all(),db.prepare('SELECT COUNT(*) total,AVG(score) average FROM guest_reviews WHERE '+reviewVisible).first()]);return reviewJson({rows:rows.results,total:summary.total,average:summary.average});}
  const match=path.match(/^\/api\/avaliacoes\/([a-f0-9-]{36})$/i);if(match){const row=await db.prepare('SELECT '+reviewPublicFields+' FROM guest_reviews WHERE id=? AND '+reviewVisible).bind(match[1]).first();if(!row)reviewFail(404,'Avaliação não encontrada.');return reviewJson(row);}reviewFail(404,'Recurso não encontrado.');
  }
  if(path==='/api/campanhas/reviews'&&req.method==='GET'){
