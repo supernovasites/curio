@@ -742,6 +742,24 @@ async function campaignHistoryFor(db,rows){
   return byContact;
 }
 
+async function videoLikes(req,env){
+ if(!['GET','POST'].includes(req.method))fail(405,'Método inválido.');
+ if(!env.DB)fail(503,'Indisponível.');
+ if(req.method==='POST'&&!sameOriginRequest(req))fail(403,'Origem inválida.');
+ const videos=['quartos','capela','casa-arvore'];
+ const existing=(req.headers.get('Cookie')||'').match(/(?:^|;\s*)curio_video_visitor=([a-f0-9]{64})(?:;|$)/)?.[1];
+ if(req.method==='POST'&&!existing)fail(409,'Recarregue as curtidas antes de continuar.');
+ const visitor=existing||random(),hash=await sha('video:'+visitor),db=env.DB;
+ await db.prepare('CREATE TABLE IF NOT EXISTS video_likes(video TEXT NOT NULL,visitor_hash TEXT NOT NULL,created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(video,visitor_hash))').run();
+ if(req.method==='POST'){
+  const b=await body(req);if(!videos.includes(b.video)||typeof b.liked!=='boolean')fail(400,'Curtida inválida.');
+  if(b.liked)await db.prepare('INSERT INTO video_likes(video,visitor_hash) VALUES(?,?) ON CONFLICT(video,visitor_hash) DO NOTHING').bind(b.video,hash).run();
+  else await db.prepare('DELETE FROM video_likes WHERE video=? AND visitor_hash=?').bind(b.video,hash).run();
+ }
+ const result=await db.prepare('SELECT video,COUNT(*) count,MAX(CASE WHEN visitor_hash=? THEN 1 ELSE 0 END) liked FROM video_likes GROUP BY video').bind(hash).all();
+ return json({videos:videos.map(video=>{const row=result.results.find(r=>r.video===video);return {video,count:Number(row?.count||0),liked:!!row?.liked};})},200,existing?{}:{'Set-Cookie':`curio_video_visitor=${visitor}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=31536000`});
+}
+
 async function api(req, env, path) {
   if(!env.DB) fail(503,'Banco ainda não configurado. Vincule o banco D1 à variável DB no Cloudflare.');
   const db=env.DB, now=Date.now(), method=req.method;
@@ -1028,6 +1046,7 @@ export default {
         response=await roomPhoto(req,env,path.split('/').at(-1));
       else if(path==='/api/avaliacoes'||path.startsWith('/api/avaliacoes/'))response=await reviewRoutes(req,env);
       else if(path==='/api/cadastro')response=await publicGuestRegistration(req,env);
+      else if(path==='/api/video-likes')response=await videoLikes(req,env);
       else if(path==='/api/disponibilidade')response=await availabilityRequest(req,env);
       else if(path.startsWith('/api/reserva/')) response=await publicReservations(req,env,path.slice('/api/reserva'.length));
       else if(path.startsWith('/api/campanhas/')) response=await api(req,env,path.slice('/api/campanhas'.length));
