@@ -42,8 +42,22 @@ function drawChart(series){
 
 async function loadCities(){const d=await api('/base-cities'),escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));$('#city-summary').textContent=Number(d.total).toLocaleString('pt-BR')+' clientes cadastrados. '+Number(d.missing).toLocaleString('pt-BR')+' sem cidade informada.';$('#city-rows').innerHTML=d.rows.length?d.rows.map(r=>`<tr><td><strong>${escapeHtml(r.city)}</strong>${r.missing?'':`<small class="city-state">${escapeHtml(r.state||'UF não informada')}</small>`}</td><td>${Number(r.count).toLocaleString('pt-BR')}</td><td>${Number(r.percentage).toLocaleString('pt-BR',{maximumFractionDigits:1})}%</td></tr>`).join(''):'<tr><td colspan="3">Nenhum cliente cadastrado.</td></tr>';}
 
-async function loadProspectCities(){
+let prospectCitiesPending=null;
+function loadProspectCities(){
+ if(!prospectCitiesPending)prospectCitiesPending=fetchProspectCities().finally(()=>{prospectCitiesPending=null;});
+ return prospectCitiesPending;
+}
+async function fetchProspectCities(){
  const d=await api('/return-cities'),escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  $('#prospect-city-summary').textContent=count.format(d.total)+' prospectados na aba Retorno. '+count.format(d.missing)+' sem cidade informada.';
  $('#prospect-city-rows').innerHTML=d.rows.length?d.rows.map(r=>`<tr><td><strong>${escapeHtml(r.city)}</strong></td><td>${count.format(r.count)}</td><td>${Number(r.percentage).toLocaleString('pt-BR',{maximumFractionDigits:1})}%</td></tr>`).join(''):'<tr><td colspan="3">Nenhum prospectado na aba Retorno.</td></tr>';
 }
+
+function refreshProspectCities(){
+ if(document.hidden||$('#platform').hidden||$('#panel-content').hidden)return;
+ return loadProspectCities().catch(err=>{$('#prospect-city-summary').textContent='Não foi possível atualizar os prospectados. Nova tentativa automática em 10 segundos.';});
+}
+setInterval(refreshProspectCities,10000);
+document.addEventListener('visibilitychange',refreshProspectCities);
+window.addEventListener('focus',refreshProspectCities);
+window.addEventListener('online',refreshProspectCities);
