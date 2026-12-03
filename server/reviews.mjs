@@ -26,7 +26,7 @@ async function reviewSubmission(req,db){
  if(!/^(0|[1-9]|10)$/.test(scoreText))reviewFail(400,'Selecione uma nota de 1 a 10 estrelas.');
  const publication=form.get('publication_consent')==='on'?1:0;
  let mime=null,payload=null,photoHash='';const files=form.getAll('photo');if(files.length>1)reviewFail(400,'Envie apenas uma foto.');const photo=files[0];
- if(photo&&typeof photo!=='string'&&photo.size){if(photo.size>600000)reviewFail(413,'A foto deve ter até 600 KB após otimização.');const bytes=new Uint8Array(await photo.arrayBuffer());mime=reviewPhotoType(bytes);if(!mime)reviewFail(400,'Use foto em JPG, PNG ou WebP.');payload=reviewBase64(bytes);photoHash=await reviewHash(bytes);}
+ if(photo&&typeof photo!=='string'&&photo.size){if(photo.size>600000)reviewFail(413,'A foto deve ter até 600 KB após otimização.');const bytes=new Uint8Array(await photo.arrayBuffer());mime=reviewPhotoType(bytes);if(!mime)reviewFail(400,'Use foto em JPG, PNG ou WebP.');payload=reviewBase64(bytes);photoHash=await reviewHash(bytes);}if(!payload)reviewFail(400,'Envie uma foto para concluir sua avaliação.');
  const fingerprint=await reviewHash(JSON.stringify({name,display,email,phone,month,rating,score,experience,improvement,publication,photoHash}));
  const previous=await db.prepare('SELECT fingerprint FROM guest_reviews WHERE request_key=?').bind(key).first();if(previous){if(previous.fingerprint!==fingerprint)reviewFail(409,'Este envio já foi registrado com outros dados. Recarregue a página para uma nova avaliação.');return reviewJson({ok:true,status:'pending'},201);}
  const now=Date.now(),rateKey=await reviewHash('guest-review:'+ (req.headers.get('CF-Connecting-IP')||'local'));
