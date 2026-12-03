@@ -23,12 +23,13 @@ async function load(){
   $('#daily-rows').innerHTML = series.map(row=>`<tr><td>${row.day.split('-').reverse().join('/')}</td><td>${count.format(row.acessos)}</td><td>${count.format(row.whatsapp)}</td><td>${rate(row.whatsapp,row.acessos)}</td></tr>`).join('');
   $('#updated').textContent = 'Atualizado às '+new Date().toLocaleTimeString('pt-BR',{timeZone:'America/Fortaleza',hour:'2-digit',minute:'2-digit'})+'. Horário de Fortaleza.';
 }
-async function start(){const user=await api('/me');$('#loading-view').hidden=true;renderHeader(user,'painel');$('#login-view').hidden=true;$('#platform').hidden=false;if(user.role!=='admin'){$('#panel-content').hidden=true;$('#access-error').hidden=false;return;}await Promise.all([load(),loadCities()]);}
+async function start(){const user=await api('/me');$('#loading-view').hidden=true;renderHeader(user,'painel');$('#login-view').hidden=true;$('#platform').hidden=false;if(user.role!=='admin'){$('#panel-content').hidden=true;$('#access-error').hidden=false;return;}await Promise.all([load(),loadCities(),loadProspectCities()]);}
 $('#login-form').onsubmit=async e=>{e.preventDefault();e.submitter.disabled=true;$('#login-error').textContent='';try{const f=new FormData(e.target);await api('/login',{method:'POST',body:JSON.stringify({username:f.get('username'),password:f.get('password')})});e.target.reset();await start();}catch(err){$('#login-error').textContent=err.message;}finally{e.submitter.disabled=false;}};
 document.addEventListener('click',async e=>{if(e.target.closest('#logout')){await api('/logout',{method:'POST',body:'{}'});location.reload();}});
-async function reload(){try{$('#refresh').disabled=true;await Promise.all([load(),loadCities()]);$('#panel-error').textContent='';}catch(err){$('#panel-error').textContent=err.message;}finally{$('#refresh').disabled=false;}}
+async function reload(){try{$('#refresh').disabled=true;await Promise.all([load(),loadCities(),loadProspectCities()]);$('#panel-error').textContent='';}catch(err){$('#panel-error').textContent=err.message;}finally{$('#refresh').disabled=false;}}
 $('#period').value='7';
 $('#city-details').ontoggle=()=>{if($('#city-details').open)loadCities().catch(err=>{$('#city-summary').textContent=err.message;});};
+$('#prospect-city-details').ontoggle=()=>{if($('#prospect-city-details').open)loadProspectCities().catch(err=>{$('#prospect-city-summary').textContent=err.message;});};
 $('#period').onchange=reload;$('#refresh').onclick=reload;
 start().catch(err=>{$('#loading-view').hidden=true;if(err.status===401||$('#platform').hidden){$('#platform').hidden=true;$('#login-view').hidden=false;if(err.status!==401)$('#login-error').textContent=err.message;}else $('#panel-error').textContent=err.message;});
 function drawChart(series){
@@ -40,3 +41,9 @@ function drawChart(series){
 }
 
 async function loadCities(){const d=await api('/base-cities'),escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));$('#city-summary').textContent=Number(d.total).toLocaleString('pt-BR')+' clientes cadastrados. '+Number(d.missing).toLocaleString('pt-BR')+' sem cidade informada.';$('#city-rows').innerHTML=d.rows.length?d.rows.map(r=>`<tr><td><strong>${escapeHtml(r.city)}</strong>${r.missing?'':`<small class="city-state">${escapeHtml(r.state||'UF não informada')}</small>`}</td><td>${Number(r.count).toLocaleString('pt-BR')}</td><td>${Number(r.percentage).toLocaleString('pt-BR',{maximumFractionDigits:1})}%</td></tr>`).join(''):'<tr><td colspan="3">Nenhum cliente cadastrado.</td></tr>';}
+
+async function loadProspectCities(){
+ const d=await api('/return-cities'),escapeHtml=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+ $('#prospect-city-summary').textContent=count.format(d.total)+' prospectados na aba Retorno. '+count.format(d.missing)+' sem cidade informada.';
+ $('#prospect-city-rows').innerHTML=d.rows.length?d.rows.map(r=>`<tr><td><strong>${escapeHtml(r.city)}</strong></td><td>${count.format(r.count)}</td><td>${Number(r.percentage).toLocaleString('pt-BR',{maximumFractionDigits:1})}%</td></tr>`).join(''):'<tr><td colspan="3">Nenhum prospectado na aba Retorno.</td></tr>';
+}

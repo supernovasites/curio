@@ -788,6 +788,11 @@ async function api(req, env, path) {
   if(path==='/guest-registrations'||path.startsWith('/guest-registrations/')||path.startsWith('/guest-profiles/'))return manageGuests(req,db,path,user,audit);
   if(path==='/rooms' || path.startsWith('/rooms/') || path==='/customers' || path.startsWith('/customers/') || path==='/reservations' || path.startsWith('/reservations/'))
     return manageReservations(req,db,path,user,audit);
+  if(path==='/return-cities' && method==='GET'){
+    if(user.role!=='admin')fail(403,'Somente administradores podem acessar o painel.');
+    const rows=await db.prepare("SELECT city,'' AS state,COUNT(*) count FROM availability_leads GROUP BY city").all();
+    return json(cityBreakdown(rows.results));
+  }
   if(path==='/base-cities' && method==='GET'){
     if(user.role!=='admin')fail(403,'Somente administradores podem acessar os dados da base.');
     const rows=await db.prepare('SELECT city,state,COUNT(*) count FROM contacts GROUP BY city,state').all();

@@ -104,3 +104,19 @@ test('return history initializes safely when its migration has not run',async t=
  const dispatched=await worker.fetch(new Request('https://curio.test/api/campanhas/return-dispatch',{method:'POST',headers:{Origin:'https://curio.test','Content-Type':'application/x-www-form-urlencoded',Cookie:cookie},body:new URLSearchParams({id:'new',message:'Olá'})}),env);
  assert.equal(dispatched.status,303);assert.equal(sqlite.prepare("SELECT COUNT(*) total FROM return_lead_history WHERE lead_id='new'").get().total,2);
 });
+
+
+test('prospect cities counts all return stages, normalizes cities and restricts access',async t=>{
+ const sqlite=new DatabaseSync(':memory:');t.after(()=>sqlite.close());
+ for(const file of ['0001_campanhas','0011_availability_leads','0013_return_lead_stages'])sqlite.exec(await readFile('migrations/'+file+'.sql','utf8'));
+ const hash=await hashPassword('test-password');for(const role of ['admin','operador'])sqlite.prepare('INSERT INTO users(id,username,name,password_hash,role) VALUES(?,?,?,?,?)').run(role,role,role,hash,role);
+ const env={DB:adapter(sqlite)},call=(path,method='GET',data,cookie)=>worker.fetch(new Request('https://curio.test/api/campanhas'+path,{method,headers:{Origin:'https://curio.test','Content-Type':'application/json',...(cookie?{Cookie:cookie}:{})},...(data?{body:JSON.stringify(data)}:{})}),env);
+ assert.equal((await call('/return-cities')).status,401);
+ const login=await call('/login','POST',{username:'admin',password:'test-password'}),cookie=login.headers.get('Set-Cookie').split(';')[0];
+ assert.deepEqual(await (await call('/return-cities','GET',null,cookie)).json(),{total:0,missing:0,rows:[]});
+ const insert=sqlite.prepare('INSERT INTO availability_leads(id,request_key,name,phone,city,stay_date,stage) VALUES(?,?,?,?,?,?,?)');
+ for(const [i,city,stage] of [[1,'Belém','principal'],[2,' BELEM ','pendentes'],[3,'Manaus','interessados'],[4,'','sem_resposta'],[5,'Belém','reservas'],[6,'Manaus','sem_interesse']])insert.run(String(i),String(i),'Pessoa '+i,'5591999991001',city,'',stage);
+ sqlite.prepare("INSERT INTO contacts(id,name,phone,city,source_key) VALUES('base','Base','','Outra cidade','base')").run();
+ const response=await call('/return-cities','GET',null,cookie);assert.equal(response.status,200);const d=await response.json();assert.equal(d.total,6);assert.equal(d.missing,1);assert.equal(d.rows.length,3);assert.equal(d.rows[0].city,'Belém');assert.equal(d.rows[0].count,3);assert.equal(d.rows[0].percentage,50);assert.equal(d.rows.reduce((sum,r)=>sum+r.count,0),6);assert(!JSON.stringify(d).includes('5591999991001'));assert(!JSON.stringify(d).includes('Pessoa'));
+ const operator=await call('/login','POST',{username:'operador',password:'test-password'});assert.equal((await call('/return-cities','GET',null,operator.headers.get('Set-Cookie').split(';')[0])).status,403);
+});
