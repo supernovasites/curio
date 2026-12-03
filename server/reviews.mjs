@@ -6,7 +6,7 @@ const reviewSchema=[
 'CREATE INDEX IF NOT EXISTS guest_reviews_status ON guest_reviews(status,created_at DESC)',
 'CREATE TABLE IF NOT EXISTS guest_review_limits (key TEXT PRIMARY KEY,attempts INTEGER NOT NULL,expires_at INTEGER NOT NULL)'];
 async function ensureReviewSchema(db){const row=await db.prepare("SELECT COUNT(*) total FROM sqlite_master WHERE name IN ('guest_reviews','guest_reviews_status','guest_review_limits')").first();if(Number(row.total)!==3){await db.prepare(reviewSchema[0]).run();await db.batch(reviewSchema.slice(1).map(sql=>db.prepare(sql)));}const columns=await db.prepare('PRAGMA table_info(guest_reviews)').all();if(!columns.results.some(column=>column.name==='score_provided'))await db.prepare('ALTER TABLE guest_reviews ADD COLUMN score_provided INTEGER NOT NULL DEFAULT 1 CHECK(score_provided IN (0,1))').run();}
-const reviewPublicFields='id,display_name,rating,score,experience,stay_month,created_at,(photo_payload IS NOT NULL) has_photo';
+const reviewPublicFields='id,display_name,rating,CASE WHEN score_provided=1 THEN score ELSE NULL END score,experience,stay_month,created_at,(photo_payload IS NOT NULL) has_photo';
 const reviewVisible="status='published' AND publication_consent=1";
 function reviewPhotoType(bytes){const ascii=(start,n)=>String.fromCharCode(...bytes.subarray(start,start+n));if(bytes.length<12)return '';if(bytes[0]===255&&bytes[1]===216&&bytes[2]===255)return 'image/jpeg';if(bytes[0]===137&&ascii(1,7)==='PNG\r\n\x1a\n')return 'image/png';if(ascii(0,4)==='RIFF'&&ascii(8,4)==='WEBP')return 'image/webp';return '';}
 function reviewBase64(bytes){let value='';for(let i=0;i<bytes.length;i+=32768)value+=String.fromCharCode(...bytes.subarray(i,i+32768));return btoa(value);}
@@ -47,7 +47,7 @@ export async function reviewRoutes(req,env,user=null){
  if(!admin){
  if(path==='/api/avaliacoes'&&req.method==='POST')return reviewSubmission(req,db);
  if(req.method!=='GET')reviewFail(405,'Método não permitido.');
- if(path==='/api/avaliacoes'){const [rows,summary]=await Promise.all([db.prepare('SELECT '+reviewPublicFields+' FROM guest_reviews WHERE '+reviewVisible+' ORDER BY published_at DESC,id LIMIT 24').all(),db.prepare('SELECT COUNT(*) total,AVG(score) average FROM guest_reviews WHERE '+reviewVisible).first()]);return reviewJson({rows:rows.results,total:summary.total,average:summary.average});}
+ if(path==='/api/avaliacoes'){const [rows,summary]=await Promise.all([db.prepare('SELECT '+reviewPublicFields+' FROM guest_reviews WHERE '+reviewVisible+' ORDER BY published_at DESC,id LIMIT 24').all(),db.prepare('SELECT COUNT(*) total,AVG(CASE WHEN score_provided=1 THEN score END) average FROM guest_reviews WHERE '+reviewVisible).first()]);return reviewJson({rows:rows.results,total:summary.total,average:summary.average});}
  const match=path.match(/^\/api\/avaliacoes\/([a-f0-9-]{36})$/i);if(match){const row=await db.prepare('SELECT '+reviewPublicFields+' FROM guest_reviews WHERE id=? AND '+reviewVisible).bind(match[1]).first();if(!row)reviewFail(404,'Avaliação não encontrada.');return reviewJson(row);}reviewFail(404,'Recurso não encontrado.');
  }
  if(path==='/api/campanhas/reviews'&&req.method==='GET'){
