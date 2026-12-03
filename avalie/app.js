@@ -1,6 +1,4 @@
-const form=document.getElementById('review-form'),status=document.getElementById('form-status'),submit=document.getElementById('submit-review'),scores=document.getElementById('score-options');
-for(let value=0;value<=10;value++){const label=document.createElement('label');label.className='score-choice';label.style.setProperty('--score-color',`hsl(${value*12} 68% 38%)`);const input=document.createElement('input');input.type='radio';input.name='score';input.value=String(value);input.required=true;input.setAttribute('aria-label','Nota '+value+' de 10');const option=document.createElement('span');option.textContent=String(value);option.setAttribute('aria-hidden','true');label.append(input,option);scores.append(label);}
-scores.addEventListener('change',()=>{const value=Number(form.elements.score.value);scores.querySelectorAll('.score-choice').forEach(label=>label.classList.toggle('is-selected',Number(label.querySelector('input').value)===value));document.getElementById('score-value').textContent='Nota '+value+' de 10';});
+const form=document.getElementById('review-form'),status=document.getElementById('form-status'),submit=document.getElementById('submit-review');
 
 let requestKey=crypto.randomUUID(),optimized=null,photoPending=false,revision=0,previewUrl='';
 form.addEventListener('input',()=>{requestKey=crypto.randomUUID();});
