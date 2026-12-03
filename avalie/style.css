@@ -17,3 +17,16 @@
 .survey-navigation{justify-content:flex-start;margin-top:24px}
 .survey-navigation #submit-review{width:100%;min-height:50px}
 @media(max-width:800px){.survey-step{padding:20px 0}.star-options{grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}}
+
+
+/* Layout mais compacto para o questionário. */
+.survey-layout{padding:28px 32px 42px;gap:32px}
+.survey-intro{padding-top:8px}
+.survey-intro h1{font-size:clamp(32px,3.4vw,42px);margin:12px 0 16px}
+.survey-card{padding:26px;border-radius:14px}
+.survey-card h2{font-size:26px;margin-bottom:6px}
+.form-intro{margin:0}
+.survey-step{padding:14px 0}
+.survey-step:first-of-type{margin-top:8px}
+.survey-navigation{margin-top:16px}
+@media(max-width:800px){.survey-layout{padding:18px 16px 32px}.survey-intro{padding:0 3px}.survey-intro h1{font-size:31px;margin:8px 0 10px}.survey-card{padding:20px 16px;margin-top:16px}.survey-card h2{font-size:23px}.survey-step{padding:13px 0}}
