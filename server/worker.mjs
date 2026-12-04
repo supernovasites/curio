@@ -825,9 +825,13 @@ async function api(req, env, path) {
     const unique=await db.prepare('SELECT COUNT(DISTINCT visitor_hash) total FROM homepage_visits WHERE day>=? AND day<=?').bind(start,today).first();
     const leads=await db.prepare("SELECT date(created_at,'-3 hours') day,COUNT(*) total FROM availability_leads WHERE date(created_at,'-3 hours')>=? AND date(created_at,'-3 hours')<=? GROUP BY day").bind(start,today).all();
     const leadCounts=new Map(leads.results.map(row=>[row.day,Number(row.total)]));
-    // Before the form rollout, historical WhatsApp clicks represent contact requests.
-    for(const row of rows.results){row.contatos=row.day<'2026-11-27'?Number(row.whatsapp)||0:leadCounts.get(row.day)||0;row.contatos_origem=row.day<'2026-11-27'?'whatsapp_historico':'formulario';}
-    for(const row of leads.results)if(!rows.results.some(item=>item.day===row.day))rows.results.push({day:row.day,acessos:0,whatsapp:0,contatos:Number(row.total)});
+    // The homepage switched to WhatsApp again on 03/12; retain earlier form totals in the contact chart.
+    for(const row of rows.results){
+      if(row.day<'2026-11-27'){row.contatos=Number(row.whatsapp)||0;row.contatos_origem='whatsapp_historico';}
+      else if(row.day<'2026-12-03'){row.contatos=leadCounts.get(row.day)||0;row.contatos_origem='formulario';}
+      else {row.contatos=Number(row.whatsapp)||0;row.contatos_origem='whatsapp_aberturas';}
+    }
+    for(const row of leads.results)if(!rows.results.some(item=>item.day===row.day))rows.results.push({day:row.day,acessos:0,whatsapp:0,contatos:row.day<'2026-12-03'?Number(row.total):0,contatos_origem:row.day<'2026-12-03'?'formulario':'whatsapp_aberturas'});
     return json({rows:rows.results,unique_visitors:unique.total,start,today,days:Math.max(1,Math.round((Date.parse(today)-Date.parse(start))/86400000)+1),timezone:'America/Fortaleza'});
   }
   if(path==='/import' && method==='POST') {
@@ -1025,6 +1029,13 @@ export default {
         }
         else if (user.role !== 'admin') fail(403,'Somente administradores podem acessar a gestão de reservas.');
         else response = await env.ASSETS.fetch(req);
+      }
+      else if(path==='/api/whatsapp-hospedagem' && req.method==='GET') {
+        if(!env.DB)fail(503,'Indisponível.');
+        const day=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Fortaleza',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+        await env.DB.prepare("INSERT INTO homepage_metrics(day,kind,count) VALUES(?,'whatsapp',1) ON CONFLICT(day,kind) DO UPDATE SET count=count+1").bind(day).run();
+        const message='Olá Carla, tudo bem? Eu gostaria de saber as datas disponíveis e valores hospedagem';
+        response=new Response(null,{status:303,headers:{Location:'https://wa.me/5591991400045?text='+encodeURIComponent(message),'Cache-Control':'no-store','Referrer-Policy':'no-referrer'}});
       }
       else if(path==='/api/metricas' && req.method==='POST') {
         if(!sameOriginRequest(req))fail(403,'Origem inválida.');
